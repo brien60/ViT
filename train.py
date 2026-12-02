@@ -10,6 +10,8 @@ import torch
 import time
 
 from tqdm import tqdm
+from pathlib import Path
+
 
 
 # TODO: enclose optimizer, loss_fn, device, scheduler, mixup, and grad_accum in TrainingConfig
@@ -148,3 +150,32 @@ def train_model(
 
     plot_metrics["train_losses"].append(train_loss.item() / len(train_DL.dataset))
     plot_metrics["train_epochs"].append(len(plot_metrics["train_epochs"]) + 1)
+
+
+
+
+def save_checkpoint(
+        epoch: int,
+        base_model: Module,
+        optimizer: Optimizer,
+        scheduler: LRScheduler,
+        plot_metrics: dict[str, list]
+
+) -> None:
+    """Saves the current state of the model, optimizer, scheduler, and plot metrics in a .pt file
+
+    Args:
+        Use base model to avoid weird torch.compile stuff
+    """
+    checkpoint_path = Path(f"checkpoints/imagenet_vit_{epoch+1}.pt")
+    checkpoint_path.parent.mkdir(exist_ok=True)
+
+    checkpoint = {
+        "epoch": epoch + 1,
+        "model": base_model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "scheduler": scheduler.state_dict(),
+        "plot_metrics": plot_metrics,
+    }
+
+    torch.save(checkpoint, checkpoint_path)
