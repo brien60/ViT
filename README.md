@@ -16,6 +16,7 @@ Have separate LNs for mlp and attn, also layer norm the cls token before classif
 
 Accumulate loss*batch size and then divide by number of samples at the end to avoid overweighing the last batch when `samples % batch_size != 0`
 
+Since the CPU was the bottleneck, the model size had room for growth without sacrificing training time
 
 ## Summary of Optimizations:
 - use detach() instead of item() (moves data to cpu, forces cuda sync)
@@ -27,7 +28,7 @@ Accumulate loss*batch size and then divide by number of samples at the end to av
 
 - GPU-only training throughput using dummy data was 17,255 img/s, meanwhile the DataLoader throughput was 3,485 img/s
 
-- 16 workers was found to be the best configuration out of 4, 8, 12, 16, 20, and 24 workers. 20 workers was found out to be slightly better after the below optimizations, but it resulted in an OOM when beginning the evaluation step.
+- 20 workers was found to be the best configuration out of 4, 8, 12, 16, 20, and 24 workers. 20 workers initially resulting in an OOM when beginning the evaluation step, so the num_workers for the eval dataloaders was lowered, and persistent workers turned off for it.
 
 - Using conditional RGB converting improved throughput by ~13%
 

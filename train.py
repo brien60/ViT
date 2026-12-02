@@ -1,3 +1,5 @@
+import gc
+
 from torch.nn import Module
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
@@ -87,11 +89,11 @@ def train_model(
         x_train = x_train.to(device, non_blocking=True)
         y_train = y_train.to(device, non_blocking=True)
 
-        x_train = x_train.float().div_(255.0)
-        x_train.sub_(mean).div_(std)
         # x_train, y_train = dummy_x_train.to(device, non_blocking=True), dummy_y_train.to(device, non_blocking=True)
 
-        
+        x_train = x_train.float().div_(255.0)
+        x_train.sub_(mean).div_(std)
+
         if mixup is not None:
             x_train, y_train = mixup(x_train, y_train)
 
@@ -119,14 +121,21 @@ def train_model(
             
             batch_group_samples = 0
 
-        if (i+1) % 512 == 0:
-            if device == "cuda": torch.cuda.synchronize()
-            elapsed = time.perf_counter() - start
+        # if (i+1) % 512 == 0:
+        #     if device == "cuda": torch.cuda.synchronize()
+        #     elapsed = time.perf_counter() - start
             
-            print(f"{window_samples / elapsed:.0f} images/s\n")
-            window_samples = 0
+        #     print(f"{window_samples / elapsed:.0f} images/s\n")
+        #     window_samples = 0
 
-            start = time.perf_counter()
+        #     start = time.perf_counter()
+
+        # if i == 0:
+            # gc.collect()
+            # gc.freeze()
+            # gc.disable()
+        # elif (i + 1) % 5000 == 0:
+            # gc.collect()
 
         pbar.update(len(x_train))
 
