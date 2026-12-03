@@ -12,6 +12,9 @@ import time
 from tqdm import tqdm
 from pathlib import Path
 
+import math
+import wandb
+
 
 
 # TODO: enclose optimizer, loss_fn, device, scheduler, mixup, and grad_accum in TrainingConfig
@@ -21,9 +24,11 @@ def train_model(
         optimizer: Optimizer,
         loss_fn: Module,
         device: str,
+        global_step: int,
+        lr_scheduler_config: dict[str, float | int],
         pbar: tqdm,
         plot_metrics: dict[str, list],
-        scheduler: LRScheduler | None = None,
+        # scheduler: LRScheduler | None = None,
         mixup: v2.Transform | None = None,
         grad_accum_steps: int = 1,
         autocast: bool = True
@@ -40,6 +45,10 @@ def train_model(
         optimizer: Optimizer to use to update the model's parameters
 
         loss_fn: Loss function used to evaluate the model
+
+        global_step: Number of optimizer updates performed on the model so far
+
+        lr_scheduler_config: Dictionary mapping the name of each lr scheduler configuaration field to its value
 
         device: Device on which the model is stored
 
@@ -118,6 +127,18 @@ def train_model(
                 if parameter.grad is not None:
                     parameter.grad.div_(batch_group_samples)
 
+            lr = get_next_lr(global_step, lr_scheduler_config)
+
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = lr
+
+            wandb.log({
+                "global_step": global_step,
+                "lr": lr,
+            })
+
+            global_step+=1
+
             optimizer.step()
             optimizer.zero_grad()
             
@@ -145,8 +166,8 @@ def train_model(
 
     pbar.close()
 
-    if scheduler is not None:
-        scheduler.step()
+    # if scheduler is not None:
+    #     scheduler.step()
 
     plot_metrics["train_losses"].append(train_loss.item() / len(train_DL.dataset))
     plot_metrics["train_epochs"].append(len(plot_metrics["train_epochs"]) + 1)
@@ -158,7 +179,8 @@ def save_checkpoint(
         epoch: int,
         base_model: Module,
         optimizer: Optimizer,
-        scheduler: LRScheduler,
+        # scheduler: LRScheduler,
+        global_step: int,
         plot_metrics: dict[str, list]
 
 ) -> None:
@@ -174,8 +196,25 @@ def save_checkpoint(
         "epoch": epoch + 1,
         "model": base_model.state_dict(),
         "optimizer": optimizer.state_dict(),
-        "scheduler": scheduler.state_dict(),
+        # "scheduler": scheduler.state_dict(),
+        "global_step": global_step,
         "plot_metrics": plot_metrics,
     }
 
     torch.save(checkpoint, checkpoint_path)
+
+
+def get_next_lr(
+        step: int, 
+        config: dict[str, int | float]
+    ):
+    if step < config["warmup_steps"]:
+        return config["max_lr"] * (step + 1) / config["warmup_steps"]
+
+    progress = (step - config["warmup_steps"]) / (config["total_steps"] - config["warmup_steps"])
+
+    cosine = 0.5 * (1 + math.cos(math.pi * progress))
+
+    return config["min_lr"] + (config["max_lr"] - config["min_lr"]) * cosine
+
+
