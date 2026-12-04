@@ -24,7 +24,6 @@ def train_model(
         optimizer: Optimizer,
         loss_fn: Module,
         device: str,
-        global_step: int,
         lr_scheduler_config: dict[str, float | int],
         pbar: tqdm,
         plot_metrics: dict[str, list],
@@ -45,8 +44,6 @@ def train_model(
         optimizer: Optimizer to use to update the model's parameters
 
         loss_fn: Loss function used to evaluate the model
-
-        global_step: Number of optimizer updates performed on the model so far
 
         lr_scheduler_config: Dictionary mapping the name of each lr scheduler configuaration field to its value
 
@@ -127,7 +124,8 @@ def train_model(
                 if parameter.grad is not None:
                     parameter.grad.div_(batch_group_samples)
 
-            lr = get_next_lr(global_step, lr_scheduler_config)
+            global_step = lr_scheduler_config["global_step"]
+            lr = get_lr_cosine_decay_with_warmup(global_step, lr_scheduler_config)
 
             for param_group in optimizer.param_groups:
                 param_group["lr"] = lr
@@ -137,7 +135,7 @@ def train_model(
                 "lr": lr,
             })
 
-            global_step+=1
+            lr_scheduler_config["global_step"] += 1
 
             optimizer.step()
             optimizer.zero_grad()
@@ -199,12 +197,13 @@ def save_checkpoint(
         # "scheduler": scheduler.state_dict(),
         "global_step": global_step,
         "plot_metrics": plot_metrics,
+        "wandb_run_id": wandb.run.id
     }
 
     torch.save(checkpoint, checkpoint_path)
 
 
-def get_next_lr(
+def get_lr_cosine_decay_with_warmup(
         step: int, 
         config: dict[str, int | float]
     ):
@@ -217,4 +216,22 @@ def get_next_lr(
 
     return config["min_lr"] + (config["max_lr"] - config["min_lr"]) * cosine
 
+
+def get_lr_double_cosine_decay_with_warmup(
+        step: int, 
+        config: dict[str, int | float]
+    ):
+    if step < config["warmup_steps"]:
+        return config["max_lr"] * (step + 1) / config["warmup_steps"]
+
+    elif step < config["first_decay_steps"]:
+        progress = (step - config["warmup_steps"]) / (config["first_decay_steps"] - config["warmup_steps"])
+        cosine = 0.5 * (1 + math.cos(math.pi * progress))
+        return config["min_lr_first_decay"] + (config["max_lr_first_decay"] - config["min_lr_first_decay"]) * cosine
+
+
+    progress = (step - config["first_decay_steps"]) / (config["total_steps"] - config["first_decay_steps"])
+    cosine = 0.5 * (1 + math.cos(math.pi * progress))
+
+    return config["min_lr_second_decay"] + (config["min_lr_first_decay"] - config["min_lr_second_decay"]) * cosine
 
