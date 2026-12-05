@@ -124,8 +124,8 @@ def train_model(
                 if parameter.grad is not None:
                     parameter.grad.div_(batch_group_samples)
 
-            global_step = lr_scheduler_config["global_step"]
-            lr = get_lr_cosine_decay_with_warmup(global_step, lr_scheduler_config)
+            global_step = lr_scheduler_config["global_step"] # 1-indexed
+            lr = get_lr_cosine_decay_with_warmup(lr_scheduler_config)
 
             for param_group in optimizer.param_groups:
                 param_group["lr"] = lr
@@ -175,7 +175,7 @@ def train_model(
 
 def save_checkpoint(
         epoch: int,
-        base_model: Module,
+        model: Module,
         optimizer: Optimizer,
         # scheduler: LRScheduler,
         global_step: int,
@@ -192,7 +192,7 @@ def save_checkpoint(
 
     checkpoint = {
         "epoch": epoch + 1,
-        "model": base_model.state_dict(),
+        "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
         # "scheduler": scheduler.state_dict(),
         "global_step": global_step,
@@ -204,11 +204,12 @@ def save_checkpoint(
 
 
 def get_lr_cosine_decay_with_warmup(
-        step: int, 
         config: dict[str, int | float]
     ):
+    step = config["global_step"]
+
     if step < config["warmup_steps"]:
-        return config["max_lr"] * (step + 1) / config["warmup_steps"]
+        return config["max_lr"] * (step / config["warmup_steps"])
 
     progress = (step - config["warmup_steps"]) / (config["total_steps"] - config["warmup_steps"])
 
@@ -218,11 +219,12 @@ def get_lr_cosine_decay_with_warmup(
 
 
 def get_lr_double_cosine_decay_with_warmup(
-        step: int, 
         config: dict[str, int | float]
     ):
+    step = config["global_step"]
+
     if step < config["warmup_steps"]:
-        return config["max_lr"] * (step + 1) / config["warmup_steps"]
+        return config["max_lr_first_decay"] * (step / config["warmup_steps"])
 
     elif step < config["first_decay_steps"]:
         progress = (step - config["warmup_steps"]) / (config["first_decay_steps"] - config["warmup_steps"])
