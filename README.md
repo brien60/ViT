@@ -42,3 +42,27 @@ Since the CPU was the bottleneck, the model size had room for growth without sac
 - Further optimization put off in favor of starting ImageNet training and experiment tracking.
 
 
+## Experiments
+
+### Architecture
+
+- 6 blocks, 256 embd_size, 4 heads: Baseline architecture (6,531,792 parameters)
+
+- 10 blocks, 192 embd_size, 3 heads (5,744,912 parameters): Increasing depth while reducing head count at a similar parameter budget. Embedding dim per head remained the same. 
+
+- Performance was nearly indistinguishable from the baseline (less than 1 pp difference)
+
+### Optimization
+- Using warmup of 5 epochs was found to be slightly better than without warmup. Thus, the following experiments all use the same warmup.
+
+- Cosine decay on baseline, 1e-3 -> 1e-5 (50 epochs): Reached approximately 50% validation accuracy by epoch 45.
+
+- Cosine decay on baseline, 1e-3 -> 1e-5 (100 epochs): Performed worse than 1e-3/50.
+
+- Cosine decay, 5e-4 -> 1e-5 (100 epochs): Achieved 55% validation accuracy and 62% training accuracy.
+    - Extended training, 1e-5 → 1e-6: Validation accuracy largely plateaued around 55.5%.
+    - About the same results on the deeper model
+
+- Cosine decay on deeper model, 1e-3 -> 1e-5 (50 epochs), followed by 1e-5 → 1e-6 for remaining 50 epochs. Reached 53.56% validation accuracy at epoch 60, with diminishing improvements.
+
+- Cosine decay on deeper model, 5e-4 -> 1e-5 (100 epochs), dropout reduced to 0.1. Reached 58.4% validation accuracy.
