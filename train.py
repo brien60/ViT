@@ -72,7 +72,7 @@ def train_model(
 
     # GPU-only benchmark data
     # dummy_x_train = torch.rand(
-    #     256, 3, 224, 224,
+    #     train_DL.batch_size, 3, 224, 224,
     #     device=device,
     #     dtype=torch.float32,
     # )
@@ -80,7 +80,7 @@ def train_model(
     # dummy_y_train = torch.randint(
     #     low=0,
     #     high=1000,
-    #     size=(256,),
+    #     size=(train_DL.batch_size,),
     #     device=device,
     #     dtype=torch.long,
     # )
