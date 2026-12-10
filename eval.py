@@ -87,8 +87,8 @@ def evaluate_train_and_val(
             val_correct_preds += correct_preds(logits, y_val)
 
     plot_metrics["val_losses"].append(val_loss.item() / len(val_DL.dataset))
-    plot_metrics["train_accs"].append(100 * train_correct_preds / len(train_eval_DL.dataset))
-    plot_metrics["val_accs"].append(100 * val_correct_preds / num_val_samples)
+    plot_metrics["train_accs"].append(100 * train_correct_preds.item() / len(train_eval_DL.dataset))
+    plot_metrics["val_accs"].append(100 * val_correct_preds.item() / num_val_samples)
     plot_metrics["val_epochs"].append(epoch + 1)
 
 
@@ -127,21 +127,21 @@ def test_model(
             
             test_correct_preds += correct_preds(logits, y_test)
 
-    print(test_correct_preds / len(test_DL.dataset))
+    print(test_correct_preds.item() / len(test_DL.dataset))
     print(test_loss.item() / len(test_DL.dataset))
 
 
 
-def correct_preds(logits: Tensor, labels: Tensor) -> int:
+def correct_preds(logits: Tensor, labels: Tensor) -> Tensor:
     """Computes the number of correct predictions in the batch given `logits` and `labels`
     
     Args:
-        logits: Tensor of shape (B, 10)
+        logits: Tensor of shape (B, C), where C is the number of output classes
         labels: Tensor of shape B
 
     Returns:
-        An integer representing the number of correct predictions
+        An 0D tensor containing an integer representing the number of correct predictions
     """
-    return (logits.argmax(dim=1) == labels).sum().item()
+    return (logits.argmax(dim=1) == labels).sum().detach()
 
     

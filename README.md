@@ -63,6 +63,8 @@ Since the CPU was the bottleneck, the model size had room for growth without sac
     - Extended training, 1e-5 → 1e-6: Validation accuracy largely plateaued around 55.5%.
     - About the same results on the deeper model
 
-- Cosine decay on deeper model, 1e-3 -> 1e-5 (50 epochs), followed by 1e-5 → 1e-6 for remaining 50 epochs. Reached 53.56% validation accuracy at epoch 60, with diminishing improvements.
+- Cosine decay on deeper model, 1e-3 -> 1e-5 (50 epochs), followed by 1e-5 → 1e-6 for remaining 50 epochs. Reached 53.56% validation accuracy at epoch 60, with diminishing improvements after.
 
 - Cosine decay on deeper model, 5e-4 -> 1e-5 (100 epochs), dropout reduced to 0.1. Reached 58.4% validation accuracy.
+    - Changed effective batch size from 256 to 4096, and increased lr to 1e-3. Reached 60.8% validation accuracy.
+    - Retained batch size, lowered lr to 5e-4. Cut experiment at epoch 90 (55 validation accuracy) because learning plateaued.
