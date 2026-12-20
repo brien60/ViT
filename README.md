@@ -69,3 +69,4 @@ Since the CPU was the bottleneck, the model size had room for growth without sac
     - Changed effective batch size from 256 to 4096, and increased lr to 1e-3. Reached 60.8% validation accuracy.
     - Retained batch size, halved lr to 5e-4. Cut experiment at epoch 90 (55 validation accuracy) because learning plateaued.
     - Retained batch size, doubled lr to 2e-3. Achieved best validation accuracy of 63.2% at epoch 95.
+    - Retained batch size, increased lr to 3e-3. Achieved best validation accuracy of 64.2% at epoch 100.
