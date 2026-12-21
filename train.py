@@ -1,4 +1,5 @@
 import gc
+from dataclasses import dataclass
 
 from torch.nn import Module
 from torch.optim import Optimizer
@@ -17,19 +18,37 @@ import wandb
 
 
 
-# TODO: enclose optimizer, loss_fn, device, scheduler, mixup, and grad_accum in TrainingConfig
+@dataclass
+class TrainingConfig:
+    """Stores the training-run settings consumed by `train_model`.
+
+    Attributes:
+        optimizer: Optimizer to use to update the model's parameters
+
+        loss_fn: Loss function used to evaluate the model
+
+        device: Device on which the model is stored
+
+        lr_scheduler_config: Dictionary mapping the name of each lr scheduler configuration field to its value
+
+        mixup: MixUp transformation to apply
+
+        grad_accum_steps: Number of gradient accumulation steps to be performed with a micro-batch size of `train_DL.batch_size`
+    """
+    optimizer: Optimizer
+    loss_fn: Module
+    device: str
+    lr_scheduler_config: dict[str, float | int]
+    mixup: v2.Transform | None = None
+    grad_accum_steps: int = 1
+
+
 def train_model(
         model: Module,
         train_DL: DataLoader,
-        optimizer: Optimizer,
-        loss_fn: Module,
-        device: str,
-        lr_scheduler_config: dict[str, float | int],
+        config: TrainingConfig,
         pbar: tqdm,
         plot_metrics: dict[str, list],
-        # scheduler: LRScheduler | None = None,
-        mixup: v2.Transform | None = None,
-        grad_accum_steps: int = 1,
         autocast: bool = True
 ) -> None:
     """Trains the given model on one epoch of the given train dataloader, computing and recording the training loss.
@@ -41,33 +60,21 @@ def train_model(
 
         train_DL: DataLoader containing the (possibly augmented) training batches
 
-        optimizer: Optimizer to use to update the model's parameters
-
-        loss_fn: Loss function used to evaluate the model
-
-        lr_scheduler_config: Dictionary mapping the name of each lr scheduler configuaration field to its value
-
-        device: Device on which the model is stored
+        config: TrainingConfig bundling the optimizer, loss function, device, lr scheduler configuration, MixUp transformation, and gradient accumulation steps
 
         pbar: Tqdm progress bar to update
 
         plot_metrics: Dictionary mapping the name of the metric to a list containing the metric's value for every previous epoch 
 
-        scheduler: Learning rate scheduler to use
-
-        mixup: Mixup transformation to apply
-
-        grad_accum_steps: Specifies the number of gradient accumulation steps to be performed with a micro-batch size of `train_DL.batch_size`
-
         autocast: Whether to use bf16 autocast mixed precision
     """
 
-    assert grad_accum_steps >= 1, "grad_accum_steps must be greater than or equal to 1"
+    assert config.grad_accum_steps >= 1, "grad_accum_steps must be greater than or equal to 1"
     train_loss = 0.0
     batch_group_samples = 0
     window_samples = 0
 
-    optimizer.zero_grad()
+    config.optimizer.zero_grad()
     model.train()
 
     # GPU-only benchmark data
@@ -85,32 +92,32 @@ def train_model(
     #     dtype=torch.long,
     # )
 
-    mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
-    std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+    mean = torch.tensor([0.485, 0.456, 0.406], device=config.device).view(1, 3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225], device=config.device).view(1, 3, 1, 1)
 
-    if device == "cuda": torch.cuda.synchronize()
+    if config.device == "cuda": torch.cuda.synchronize()
     start = time.perf_counter()
 
     for i, (x_train, y_train) in enumerate(train_DL):
     # for i in range(len(train_DL)):
         
-        x_train = x_train.to(device, non_blocking=True)
-        y_train = y_train.to(device, non_blocking=True)
+        x_train = x_train.to(config.device, non_blocking=True)
+        y_train = y_train.to(config.device, non_blocking=True)
 
         # x_train, y_train = dummy_x_train.to(device, non_blocking=True), dummy_y_train.to(device, non_blocking=True)
 
         x_train = x_train.float().div_(255.0)
         x_train.sub_(mean).div_(std)
 
-        if mixup is not None:
-            x_train, y_train = mixup(x_train, y_train)
+        if config.mixup is not None:
+            x_train, y_train = config.mixup(x_train, y_train)
 
        
         batch_samples = len(x_train)
 
-        with torch.autocast(device, torch.bfloat16, enabled=autocast):
+        with torch.autocast(config.device, torch.bfloat16, enabled=autocast):
             logits = model(x_train)
-            loss = loss_fn(logits, y_train) * batch_samples
+            loss = config.loss_fn(logits, y_train) * batch_samples
 
         train_loss += loss.detach()
 
@@ -119,15 +126,15 @@ def train_model(
         batch_group_samples += batch_samples
         window_samples += batch_samples
 
-        if (i+1) % grad_accum_steps == 0 or i+1 == len(train_DL):
+        if (i+1) % config.grad_accum_steps == 0 or i+1 == len(train_DL):
             for parameter in model.parameters():
                 if parameter.grad is not None:
                     parameter.grad.div_(batch_group_samples)
 
-            global_step = lr_scheduler_config["global_step"] # 1-indexed
-            lr = get_lr_cosine_decay_with_warmup(lr_scheduler_config)
+            global_step = config.lr_scheduler_config["global_step"] # 1-indexed
+            lr = get_lr_cosine_decay_with_warmup(config.lr_scheduler_config)
 
-            for param_group in optimizer.param_groups:
+            for param_group in config.optimizer.param_groups:
                 param_group["lr"] = lr
 
             wandb.log({
@@ -135,10 +142,10 @@ def train_model(
                 "lr": lr,
             })
 
-            lr_scheduler_config["global_step"] += 1
+            config.lr_scheduler_config["global_step"] += 1
 
-            optimizer.step()
-            optimizer.zero_grad()
+            config.optimizer.step()
+            config.optimizer.zero_grad()
             
             batch_group_samples = 0
 
