@@ -47,7 +47,17 @@ def evaluate_train_and_val(
     train_eval_DL = clean_train_DL
 
     if train_eval_samples is not None:
-        indices = torch.randperm(num_train_samples)[:train_eval_samples].tolist()
+        if not 1 <= train_eval_samples <= num_train_samples:
+            raise ValueError(
+                f"train_eval_samples must be between 1 and num_train_samples "
+                f"({num_train_samples}), got {train_eval_samples}"
+            )
+
+        # Fixed seed: the same clean subset every eval, so train/accuracy
+        # is comparable across epochs and across runs (was unseeded randperm).
+        indices = torch.randperm(
+            num_train_samples, generator=torch.Generator().manual_seed(42)
+        )[:train_eval_samples].tolist()
 
         train_eval_subset = Subset(clean_train_DL.dataset, indices)
 

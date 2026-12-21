@@ -210,6 +210,54 @@ def save_checkpoint(
     torch.save(checkpoint, checkpoint_path)
 
 
+def resume_training_from_checkpoint(
+        checkpoint_path: str | Path,
+        model: Module,
+        optimizer: Optimizer,
+        lr_scheduler_config: dict[str, float | int],
+        device: str | None = None,
+) -> tuple[int, dict[str, list], str]:
+    """Restores training state from a checkpoint saved by `save_checkpoint`.
+
+    Loads the model and optimizer state in-place and updates `global_step` in
+    `lr_scheduler_config` in-place, so training can continue from the next epoch.
+
+    Args:
+        checkpoint_path: Path to the .pt checkpoint file
+
+        model: Model to load the checkpoint's weights into
+
+        optimizer: Optimizer to load the checkpoint's state into
+
+        lr_scheduler_config: Dictionary whose "global_step" is set to the checkpoint's step
+
+        device: Optional device to load the checkpoint's tensors onto
+
+    Returns:
+        Tuple of (start_epoch, plot_metrics, wandb_run_id), where start_epoch is
+        the next 0-indexed epoch to run. `save_checkpoint` stores `epoch + 1`
+        (the epoch just finished, 1-indexed), so this is that stored value and
+        `range(start_epoch, epochs)` resumes with the following epoch.
+        plot_metrics are the restored metric lists, and wandb_run_id is the
+        id of the original wandb run to resume
+    """
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
+
+    required = ("epoch", "model", "optimizer", "global_step", "plot_metrics", "wandb_run_id")
+    missing = [key for key in required if key not in checkpoint]
+    if missing:
+        raise KeyError(
+            f"checkpoint {checkpoint_path} is missing keys {missing}; "
+            f"expected a checkpoint saved by `save_checkpoint`"
+        )
+
+    model.load_state_dict(checkpoint["model"])
+    optimizer.load_state_dict(checkpoint["optimizer"])
+    lr_scheduler_config["global_step"] = checkpoint["global_step"]
+
+    return checkpoint["epoch"], checkpoint["plot_metrics"], checkpoint["wandb_run_id"]
+
+
 def get_lr_cosine_decay_with_warmup(
         config: dict[str, int | float]
     ):
