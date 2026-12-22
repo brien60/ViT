@@ -137,8 +137,8 @@ def test_model(
             
             test_correct_preds += correct_preds(logits, y_test)
 
-    print(test_correct_preds.item() / len(test_DL.dataset))
-    print(test_loss.item() / len(test_DL.dataset))
+    print(f"Test accuracy: {100 * test_correct_preds.item() / len(test_DL.dataset)}")
+    print(f"Test loss: {test_loss.item() / len(test_DL.dataset)}")
 
 
 

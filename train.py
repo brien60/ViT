@@ -34,6 +34,9 @@ class TrainingConfig:
         mixup: MixUp transformation to apply
 
         grad_accum_steps: Number of gradient accumulation steps to be performed with a micro-batch size of `train_DL.batch_size`
+
+        mean: Per-channel mean used to normalize uint8 inputs on the GPU (ImageNet default)
+        std: Per-channel standard deviation used to normalize uint8 inputs on the GPU (ImageNet default)
     """
     optimizer: Optimizer
     loss_fn: Module
@@ -41,6 +44,8 @@ class TrainingConfig:
     lr_scheduler_config: dict[str, float | int]
     mixup: v2.Transform | None = None
     grad_accum_steps: int = 1
+    mean: tuple[float, float, float] = (0.485, 0.456, 0.406)
+    std: tuple[float, float, float] = (0.229, 0.224, 0.225)
 
 
 def build_adamw(model: Module, lr: float, weight_decay: float) -> Optimizer:
@@ -120,8 +125,8 @@ def train_model(
     #     dtype=torch.long,
     # )
 
-    mean = torch.tensor([0.485, 0.456, 0.406], device=config.device).view(1, 3, 1, 1)
-    std = torch.tensor([0.229, 0.224, 0.225], device=config.device).view(1, 3, 1, 1)
+    mean = torch.tensor(config.mean, device=config.device).view(1, 3, 1, 1)
+    std = torch.tensor(config.std, device=config.device).view(1, 3, 1, 1)
 
     if config.device == "cuda": torch.cuda.synchronize()
     start = time.perf_counter()
@@ -165,10 +170,11 @@ def train_model(
             for param_group in config.optimizer.param_groups:
                 param_group["lr"] = lr
 
-            wandb.log({
-                "global_step": global_step,
-                "lr": lr,
-            })
+            if wandb.run is not None:
+                wandb.log({
+                    "global_step": global_step,
+                    "lr": lr,
+                })
 
             config.lr_scheduler_config["global_step"] += 1
 

@@ -288,3 +288,6 @@ class ViT(nn.Module):
 
         z = self.cls_ln(z[:, 0])
         return self.classifier(z)
+
+
+# TODO: Docs might be outdated

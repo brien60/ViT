@@ -22,6 +22,8 @@ Initialize `E_pos`/`CLS` with std 0.02 (was `randn`, std 1.0) so that they don't
 
 Use AdamW param groups to decay only 2D weights — biases, LayerNorms, and `E_pos`/`CLS` get `weight_decay=0` (previously everything was decayed)
 
+Using a 2-layer-MLP for classification head was indistinguishable from a linear head.
+
 ## Summary of Optimizations:
 - use detach() instead of item() (moves data to cpu, forces cuda sync)
 - non_blocking, persistent_workers. (add more)
@@ -77,4 +79,5 @@ Use AdamW param groups to decay only 2D weights — biases, LayerNorms, and `E_p
     - Increased lr to 5e-3, model performance fell behind.
 
 - Refactor occurred, new baseline (same config as 64.2% run):
+  - achieved 64.6% validation accuracy at epoch 100
 
