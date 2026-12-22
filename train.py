@@ -43,6 +43,34 @@ class TrainingConfig:
     grad_accum_steps: int = 1
 
 
+def build_adamw(model: Module, lr: float, weight_decay: float) -> Optimizer:
+    """Builds an AdamW optimizer that decays only 2D weights.
+
+    Biases, LayerNorm parameters, and the positional/CLS embeddings
+    (``E_pos``, ``CLS``) get ``weight_decay=0``; every other parameter
+    (2D matrices such as conv/linear weights) gets ``weight_decay``.
+    Previously a single ``AdamW(model.parameters(), weight_decay=...)``
+    decayed everything, including norms and embeddings.
+    """
+    decay, no_decay = [], []
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        if param.ndim >= 2 and name.rsplit(".", 1)[-1] not in ("E_pos", "CLS"):
+            # account for torch.compile's "_orig_mod." prefix on param
+            decay.append(param)
+        else:
+            no_decay.append(param)
+
+    return torch.optim.AdamW(
+        [
+            {"params": decay, "weight_decay": weight_decay},
+            {"params": no_decay, "weight_decay": 0.0},
+        ],
+        lr=lr,
+    )
+
+
 def train_model(
         model: Module,
         train_DL: DataLoader,

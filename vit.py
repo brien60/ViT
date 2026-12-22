@@ -112,36 +112,34 @@ class MLP(nn.Module):
 
 
 class Classifier(nn.Module):
-    """Classifies image embeddings using an MLP or a fine-tuned linear layer."""
+    """Single linear classification head on the CLS token embedding.
 
-    def __init__(self, embd_size: int, hidden_size: int, output_size: int) -> None:
+    (The original ViT paper used a one-hidden-layer MLP head for pre-training 
+    and a linear head for fine-tuning; DeiT and most modern implementations 
+    use a linear head throughout, even when training from scratch.)
+    """
+
+    def __init__(self, embd_size: int, output_size: int) -> None:
         """Initializes a Classifier
 
         Args:
             embd_size: Dimension of the image embedding
             output_size: Number of output neurons; the number of image classes
-            hidden_size: Number of hidden neurons in the MLP
         """
         super().__init__()
-        self.classifer = MLP(embd_size, hidden_size, output_size)
-        self.classifier_fine_tune = nn.Linear(embd_size, output_size)
-
+        self.linear = nn.Linear(embd_size, output_size)
     
-    def forward(self, x: Tensor, fine_tune: bool) -> Tensor:
+    def forward(self, x: Tensor) -> Tensor:
         """Maps input image embedding to the logits for the image classes
 
         Args:
             x: Tensor of shape (B, embd_size)
-            fine_tune: If true, classifies the image embedding with the fine-tuned layer,
-            otherwise uses the MLP.
         
-        Returns: 
+        Returns:
             Tensor of shape (B, output_size)
         """
-        
-        if fine_tune: 
-            return self.classifier_fine_tune(x)
-        return self.classifer(x)
+        return self.linear(x)
+
     
 
 class EncoderBlock(nn.Module):
@@ -238,10 +236,12 @@ class ViT(nn.Module):
             kernel_size=self.patch_size, 
             stride=self.patch_size
         )
-        self.E_pos = nn.Parameter(torch.randn(size = (1, num_patches+1, config.embd_size)))
+        self.E_pos = nn.Parameter(torch.empty(1, num_patches + 1, config.embd_size))
+        nn.init.trunc_normal_(self.E_pos, std=0.02)
         
         # the 1's are for the B and T dimensions
-        self.CLS = nn.Parameter(torch.randn(size = (1, 1, config.embd_size)))
+        self.CLS = nn.Parameter(torch.empty(1, 1, config.embd_size))
+        nn.init.trunc_normal_(self.CLS, std=0.02)
 
         self.encoders = nn.ModuleList(
             [EncoderBlock(config.n_heads, config.embd_size, config.dropout) 
@@ -249,16 +249,15 @@ class ViT(nn.Module):
         )
 
         self.cls_ln = nn.LayerNorm(config.embd_size)
-        self.classifier = Classifier(config.embd_size, 4*config.embd_size, config.output_size)
+        self.classifier = Classifier(config.embd_size, config.output_size)
 
 
-    def forward(self, x: Tensor, fine_tune: bool = False) -> Tensor:
+    def forward(self, x: Tensor) -> Tensor:
         """Computes class logits from input images
         
         Args:
             x: Tensor of shape (B, C, H, W) containing the input images, where B is the batch size, C is the 
             number of channels, H is the height of the image, and W is the width of the image.
-            fine_tune: Whether the function is being called during fine-tuning
 
         Returns:
             A tensor of shape (B, output_size) containing the logits for each input image, where output_size 
@@ -288,4 +287,4 @@ class ViT(nn.Module):
             z = encoder(z)
 
         z = self.cls_ln(z[:, 0])
-        return self.classifier(z, fine_tune)
+        return self.classifier(z)

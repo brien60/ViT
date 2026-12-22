@@ -18,6 +18,10 @@ Accumulate loss*batch size and then divide by number of samples at the end to av
 
 Since the CPU was the bottleneck, the model size had room for growth without sacrificing training time
 
+Initialize `E_pos`/`CLS` with std 0.02 (was `randn`, std 1.0) so that they don't dominate the early gradient
+
+Use AdamW param groups to decay only 2D weights — biases, LayerNorms, and `E_pos`/`CLS` get `weight_decay=0` (previously everything was decayed)
+
 ## Summary of Optimizations:
 - use detach() instead of item() (moves data to cpu, forces cuda sync)
 - non_blocking, persistent_workers. (add more)
@@ -70,3 +74,7 @@ Since the CPU was the bottleneck, the model size had room for growth without sac
     - Retained batch size, halved lr to 5e-4. Cut experiment at epoch 90 (55 validation accuracy) because learning plateaued.
     - Retained batch size, doubled lr to 2e-3. Achieved best validation accuracy of 63.2% at epoch 95.
     - Retained batch size, increased lr to 3e-3. Achieved best validation accuracy of 64.2% at epoch 100.
+    - Increased lr to 5e-3, model performance fell behind.
+
+- Refactor occurred, new baseline (same config as 64.2% run):
+
