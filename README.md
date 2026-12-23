@@ -80,4 +80,5 @@ Using a 2-layer-MLP for classification head was indistinguishable from a linear 
 
 - Refactor occurred, new baseline (same config as 64.2% run):
   - achieved 64.6% validation accuracy at epoch 100
+  - extended training to 150 epochs, achieved 67.5% validation accuracy at epoch 150
 

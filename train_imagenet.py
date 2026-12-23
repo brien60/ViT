@@ -78,6 +78,14 @@ class ImageNetDataset(Dataset):
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Train ViT on ImageNet-1k")
+
+    # Model architecture
+    p.add_argument("--num-encoders", type=int, default=10)
+    p.add_argument("--embd-size", type=int, default=192)
+    p.add_argument("--n-heads", type=int, default=3)
+    p.add_argument("--patch-size", type=int, default=16)
+
+    # Training config
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--warmup-epochs", type=int, default=5)
@@ -87,10 +95,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--num-workers", type=int, default=16)
     p.add_argument("--weight-decay", type=float, default=1e-1)
     p.add_argument("--dropout", type=float, default=0.1)
-    p.add_argument("--num-encoders", type=int, default=10)
-    p.add_argument("--embd-size", type=int, default=192)
-    p.add_argument("--n-heads", type=int, default=3)
-    p.add_argument("--patch-size", type=int, default=16)
     p.add_argument("--train-eval-samples", type=int, default=10000)
 
     p.add_argument("--resume", type=str, default=None,
@@ -103,7 +107,7 @@ def parse_args() -> argparse.Namespace:
                    help="Benchmark training dataloader throughput, then exit")
     p.add_argument("--benchmark-rounds", type=int, default=5,
                    help="Rounds to average over (--benchmark-dataloader)")
-    p.add_argument("--benchmark-num-batches", type=int, default=300,
+    p.add_argument("--benchmark-num-batches", type=int, default=300, 
                    help="Batches timed per round (--benchmark-dataloader)")
     p.add_argument("--benchmark-warmup-batches", type=int, default=50,
                    help="Batches discarded per round (--benchmark-dataloader)")
@@ -116,6 +120,7 @@ def parse_args() -> argparse.Namespace:
                    help="Batches discarded before measuring (--profile-dataloader)")
     p.add_argument("--profile-plot", action="store_true",
                    help="Show a histogram of batch retrieval times (--profile-dataloader)")
+    # TODO: Show histogram of decode, rgb, and transform times as well
     
     return p.parse_args()
 
