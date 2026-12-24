@@ -306,7 +306,7 @@ def get_lr_cosine_decay_with_warmup(
 
     return config["min_lr"] + (config["max_lr"] - config["min_lr"]) * cosine
 
-
+# TODO: better way to choose which scheduler
 def get_lr_double_cosine_decay_with_warmup(
         config: dict[str, int | float]
     ):

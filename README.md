@@ -82,3 +82,5 @@ Using a 2-layer-MLP for classification head was indistinguishable from a linear 
   - achieved 64.6% validation accuracy at epoch 100
   - extended training to 150 epochs, achieved 67.5% validation accuracy at epoch 150
 
+- Fine-tuned 67.5% val acc checkpoint on cifar10: achieved 96.3% test accuracy
+
