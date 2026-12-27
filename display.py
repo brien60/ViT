@@ -4,13 +4,16 @@ Condensed from commented-out blocks in imagenet.ipynb and the original sketch
 in this file: MixUp sample visualization and per-epoch metrics plotting.
 """
 
+import math
+
 import torch
 from torch import Tensor
 
 import matplotlib.pyplot as plt
 
 
-__all__ = ["plot_mixup_samples", "plot_training_metrics"]
+__all__ = ["plot_mixup_samples", "plot_training_metrics",
+           "plot_augmented_images", "plot_predictions"]
 
 
 _IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
@@ -132,5 +135,138 @@ def plot_training_metrics(
     plt.plot(plot_metrics["val_epochs"], plot_metrics["val_accs"], label="val acc")
     plt.xlabel("Epoch")
     plt.legend()
+
+    plt.show()
+
+
+def plot_augmented_images(
+        clean_dataset,
+        augmented_dataset,
+        num_samples: int = 10,
+        mean: Tensor = torch.tensor([0.4914, 0.4822, 0.4465]).view(3, 1, 1),
+        std: Tensor = torch.tensor([0.2470, 0.2435, 0.2616]).view(3, 1, 1),
+        figsize: tuple[float, float] | None = None,
+) -> None:
+    """Displays a grid comparing clean images with their augmented counterparts.
+
+    Each row shows the clean (unaugmented) image on the left and the
+    augmented image of the same sample on the right, drawn from the same
+    index in both datasets. Samples are drawn without replacement.
+
+    The two datasets must yield the same samples at the same indices, with
+    different transforms: `clean_dataset` yields normalized float tensors
+    (denormalized here with `mean` and `std` before display), while
+    `augmented_dataset` yields uint8 tensors (scaled to [0, 1] before
+    display).
+
+    Args:
+        clean_dataset: Dataset yielding normalized float tensors of shape (C, H, W)
+        augmented_dataset: Dataset yielding uint8 tensors of shape (C, H, W)
+            for the same samples at the same indices
+        num_samples: Number of sample pairs to display
+        mean: Per-channel mean the clean images were normalized with
+        std: Per-channel standard deviation the clean images were normalized with
+        figsize: Size of the resulting figure in inches. If None, the height
+            scales with `num_samples` (1.6 inches per row, 4 inches wide),
+            defaulting to (4, 16) at the default `num_samples=10`.
+    """
+    if num_samples < 1 or num_samples > len(clean_dataset):
+        raise ValueError(
+            f"num_samples must be between 1 and the dataset size ({len(clean_dataset)}), "
+            f"got {num_samples}"
+        )
+    if len(clean_dataset) != len(augmented_dataset):
+        raise ValueError(
+            "clean_dataset and augmented_dataset must have the same length, "
+            f"got {len(clean_dataset)} and {len(augmented_dataset)}"
+        )
+
+    if figsize is None:
+        figsize = (4.0, 1.6 * num_samples)
+
+    plt.figure(figsize=figsize)
+
+    for row, idx in enumerate(torch.randperm(len(clean_dataset))[:num_samples].tolist()):
+        clean_img, _ = clean_dataset[idx]
+        augmented_img, _ = augmented_dataset[idx]
+
+        clean_img = clean_img * std + mean
+        augmented_img = augmented_img.float() / 255.0
+
+        for j, (img, title) in enumerate(
+            [(clean_img, "Original"), (augmented_img, "Augmented")]
+        ):
+            plt.subplot(num_samples, 2, 2 * row + (j + 1))
+            plt.imshow(img.permute(1, 2, 0).clamp(0, 1))
+            plt.title(title)
+            plt.axis("off")
+
+    plt.show()
+
+
+def plot_predictions(
+        model,
+        dataset,
+        device: str,
+        class_names: list[str],
+        num_samples: int = 20,
+        cols: int = 5,
+        mean: Tensor = torch.tensor([0.4914, 0.4822, 0.4465]).view(3, 1, 1),
+        std: Tensor = torch.tensor([0.2470, 0.2435, 0.2616]).view(3, 1, 1),
+        figsize: tuple[float, float] | None = None,
+) -> None:
+    """Displays a grid of test images with their actual and predicted labels.
+
+    Randomly samples `num_samples` images from `dataset` (without
+    replacement), runs them through `model` in eval mode, and shows each
+    image titled with its actual and predicted class names. The dataset
+    must yield normalized float tensors of shape (C, H, W), which are
+    denormalized with `mean` and `std` before display.
+
+    # TODO: specify what dataset the mean and stds are
+
+    Args:
+        model: Model to predict on
+        dataset: Dataset yielding (normalized image, label) pairs
+        device: Device on which the model is stored
+        class_names: Sequence of class names indexed by label
+        num_samples: Number of images to display
+        cols: Number of columns in the grid
+        mean: Per-channel mean the images were normalized with
+        std: Per-channel standard deviation the images were normalized with
+        figsize: Size of the resulting figure in inches. If None, the size
+            scales with the grid: 2 inches per column and 2.5 inches per row,
+            defaulting to (10, 10) at the default `num_samples=20`, `cols=5`.
+    """
+    if num_samples < 1 or num_samples > len(dataset):
+        raise ValueError(
+            f"num_samples must be between 1 and the dataset size ({len(dataset)}), "
+            f"got {num_samples}"
+        )
+    if cols < 1:
+        raise ValueError(f"cols must be at least 1, got {cols}")
+
+    rows = math.ceil(num_samples / cols)
+    if figsize is None:
+        figsize = (2.0 * cols, 2.5 * rows)
+
+    plt.figure(figsize=figsize)
+
+    model.eval()
+    with torch.inference_mode():
+        for i, idx in enumerate(torch.randperm(len(dataset))[:num_samples].tolist()):
+            img, label = dataset[idx]
+            pred = model(img.unsqueeze(0).to(device))
+            pred_index = torch.argmax(pred).item()
+
+            img = img * std + mean
+
+            plt.subplot(rows, cols, i + 1)
+            plt.imshow(img.permute(1, 2, 0).clamp(0, 1))
+            plt.axis("off")
+            plt.title(
+                f"Actual: {class_names[label]}\nPred: {class_names[pred_index]}",
+                fontsize=10
+            )
 
     plt.show()
