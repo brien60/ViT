@@ -99,7 +99,7 @@ def save_finetune_checkpoint(epoch: int, model: torch.nn.Module,
         "optimizer": optimizer.state_dict(),
         "global_step": global_step,
         "plot_metrics": plot_metrics,
-        "wandb_run_id": wandb.run.id if wandb.run is not None else None,
+        "wandb_run_id": wandb.run.id,
     }, path)
 
 
@@ -127,12 +127,9 @@ def main() -> None:
 
     mixup = v2.MixUp(alpha=1.0, num_classes=10)
 
-    train_dataset = CIFAR10(root="data", train=True, transform=train_transform,
-                            download=True)
-    val_dataset = CIFAR10(root="data", train=True, transform=val_transform,
-                          download=True)
-    test_dataset = CIFAR10(root="data", train=False, transform=val_transform,
-                           download=True)
+    train_dataset = CIFAR10(root="data", train=True, transform=train_transform, download=True)
+    val_dataset = CIFAR10(root="data", train=True, transform=val_transform, download=True)
+    test_dataset = CIFAR10(root="data", train=False, transform=val_transform, download=True)
 
     val_ratio = 0.2
     num_val_samples = int(val_ratio * len(train_dataset))
@@ -148,7 +145,7 @@ def main() -> None:
     train_dataloader = DataLoader(
         train_dataset, batch_size=args.batch_size,
         shuffle=True, num_workers=args.num_workers,
-        pin_memory=True
+        pin_memory=True, persistent_workers=True
     )
     clean_train_dataloader = DataLoader(
         clean_train_dataset, batch_size=args.batch_size,
@@ -227,8 +224,7 @@ def main() -> None:
     )
 
     for epoch in range(args.epochs):
-        pbar = tqdm(total=num_train_samples, unit="samples",
-                    desc=f"Epoch: {epoch + 1}")
+        pbar = tqdm(total=num_train_samples, unit="samples", desc=f"Epoch: {epoch + 1}")
         start = time.perf_counter()
         # bf16 autocast backward is unsupported on CPU; GPU default is fine.
         train_model(model, train_dataloader, training_config, pbar, plot_metrics,
@@ -256,12 +252,15 @@ def main() -> None:
                     "val/loss": plot_metrics["val_losses"][-1],
                     "val/accuracy": plot_metrics["val_accs"][-1],
                 })
-            print(f"Epoch: {epoch + 1} | "
+
+            print(f"Epoch: {epoch + 1} | " 
                   f"train_loss: {plot_metrics['train_losses'][-1]:.4f} | "
                   f"train_acc: {plot_metrics['train_accs'][-1]:.2f} | "
                   f"val_loss: {plot_metrics['val_losses'][-1]:.4f} | "
                   f"val_acc: {plot_metrics['val_accs'][-1]:.2f} | "
-                  f"lr: {optimizer.param_groups[0]['lr']:.6f}")
+                  f"lr: {optimizer.param_groups[0]['lr']:.6f}"
+            )
+            
             save_finetune_checkpoint(
                 epoch, model, optimizer, lr_scheduler_config["global_step"],
                 plot_metrics,
