@@ -17,6 +17,9 @@ Examples:
     # Benchmark dataloader throughput (no training)
     python train_imagenet.py --benchmark-dataloader
 
+    # Benchmark GPU throughput on dummy data (no dataloader, no training)
+    python train_imagenet.py --benchmark-gpu
+
     # Profile per-batch retrieval latency and per-stage timings (no training)
     python train_imagenet.py --profile-dataloader --profile-plot
 """
@@ -36,7 +39,7 @@ from torchvision.transforms import v2
 from tqdm import tqdm
 
 from eval import evaluate_train_and_val
-from profiler import benchmark_dataloader_throughput, profile_dataloader
+from profiler import benchmark_dataloader_throughput, benchmark_gpu_throughput, profile_dataloader
 from train import (
     TrainingConfig,
     build_adamw,
@@ -102,7 +105,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--name", type=str, default=None,
                    help="W&B run name; if omitted, wandb generates one")
     
-    # Dataloader-only modes: run one of these instead of training.
+    # Profiling-only modes: run one of these instead of training.
     p.add_argument("--benchmark-dataloader", action="store_true",
                    help="Benchmark training dataloader throughput, then exit")
     p.add_argument("--benchmark-rounds", type=int, default=5,
@@ -111,10 +114,19 @@ def parse_args() -> argparse.Namespace:
                    help="Batches timed per round (--benchmark-dataloader)")
     p.add_argument("--benchmark-warmup-batches", type=int, default=50,
                    help="Batches discarded per round (--benchmark-dataloader)")
-    
+
+    p.add_argument("--benchmark-gpu", action="store_true",
+                   help="Benchmark GPU throughput on dummy data (no dataloader), then exit")
+    p.add_argument("--gpu-benchmark-rounds", type=int, default=5,
+                   help="Rounds to average over (--benchmark-gpu)")
+    p.add_argument("--gpu-benchmark-num-batches", type=int, default=500,
+                   help="Batches timed per round (--benchmark-gpu)")
+    p.add_argument("--gpu-benchmark-warmup-batches", type=int, default=50,
+                   help="Batches discarded per round (--benchmark-gpu)")
+
     p.add_argument("--profile-dataloader", action="store_true",
                    help="Profile per-batch retrieval and per-stage timings, then exit")
-    p.add_argument("--profile-num-batches", type=int, default=512,
+    p.add_argument("--profile-num-batches", type=int, default=1024,
                    help="Batches measured (--profile-dataloader)")
     p.add_argument("--profile-warmup-batches", type=int, default=50,
                    help="Batches discarded before measuring (--profile-dataloader)")
@@ -132,6 +144,55 @@ def main() -> None:
     assert args.effective_batch_size % args.micro_batch_size == 0, \
         f"micro-batch size {args.micro_batch_size} must divide effective batch size {args.effective_batch_size}"
     grad_accum_steps = args.effective_batch_size // args.micro_batch_size
+
+    # GPU-only benchmark: no dataset is loaded, the model trains on dummy
+    # data generated on the device. Build the model here (same config as
+    # the training path below) and exit before load_dataset.
+    if args.benchmark_gpu and (args.benchmark_dataloader or args.profile_dataloader):
+        raise SystemExit("--benchmark-gpu is mutually exclusive with --benchmark-dataloader and --profile-dataloader")
+    if args.benchmark_gpu:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        torch.set_float32_matmul_precision("high")
+
+        config = ViTConfig(
+            n_heads=args.n_heads,
+            embd_size=args.embd_size,
+            patch_size=args.patch_size,
+            dropout=args.dropout,
+            num_encoders=args.num_encoders,
+            input_shape=(224, 224, 3),
+            output_size=1000,
+        )
+        base_model = ViT(config).to(device)
+        model: torch.nn.Module = torch.compile(base_model) if device == "cuda" else base_model
+        optimizer = build_adamw(model, lr=args.lr, weight_decay=args.weight_decay)
+
+        training_config = TrainingConfig(
+            optimizer=optimizer,
+            loss_fn=torch.nn.CrossEntropyLoss(),
+            device=device,
+            # The benchmark does not use the LR schedule.
+            lr_scheduler_config={},
+            mixup=v2.MixUp(alpha=1.0, num_classes=1000),
+            grad_accum_steps=grad_accum_steps,
+        )
+
+        throughput = benchmark_gpu_throughput(
+            model, training_config,
+            batch_size=args.micro_batch_size,
+            num_rounds=args.gpu_benchmark_rounds,
+            warmup_batches=args.gpu_benchmark_warmup_batches,
+            num_batches=args.gpu_benchmark_num_batches,
+            autocast=(device == "cuda"),
+        )
+        print(f"GPU throughput: {throughput:.1f} img/s "
+              f"(micro_batch_size={args.micro_batch_size}, "
+              f"grad_accum_steps={grad_accum_steps}, "
+              f"rounds={args.gpu_benchmark_rounds}, "
+              f"batches/round={args.gpu_benchmark_num_batches}, "
+              f"warmup={args.gpu_benchmark_warmup_batches}, "
+              f"device={device})")
+        return
 
     train_ds = load_dataset("ILSVRC/imagenet-1k", split="train")
     val_ds = load_dataset("ILSVRC/imagenet-1k", split="validation")

@@ -105,39 +105,17 @@ def train_model(
     assert config.grad_accum_steps >= 1, "grad_accum_steps must be greater than or equal to 1"
     train_loss = 0.0
     batch_group_samples = 0
-    window_samples = 0
 
     config.optimizer.zero_grad()
     model.train()
 
-    # GPU-only benchmark data
-    # dummy_x_train = torch.rand(
-    #     train_DL.batch_size, 3, 224, 224,
-    #     device=device,
-    #     dtype=torch.float32,
-    # )
-
-    # dummy_y_train = torch.randint(
-    #     low=0,
-    #     high=1000,
-    #     size=(train_DL.batch_size,),
-    #     device=device,
-    #     dtype=torch.long,
-    # )
-
     mean = torch.tensor(config.mean, device=config.device).view(1, 3, 1, 1)
     std = torch.tensor(config.std, device=config.device).view(1, 3, 1, 1)
 
-    if config.device == "cuda": torch.cuda.synchronize()
-    start = time.perf_counter()
-
     for i, (x_train, y_train) in enumerate(train_DL):
-    # for i in range(len(train_DL)):
         
         x_train = x_train.to(config.device, non_blocking=True)
         y_train = y_train.to(config.device, non_blocking=True)
-
-        # x_train, y_train = dummy_x_train.to(device, non_blocking=True), dummy_y_train.to(device, non_blocking=True)
 
         x_train = x_train.float().div_(255.0)
         x_train.sub_(mean).div_(std)
@@ -157,7 +135,6 @@ def train_model(
         loss.backward()
 
         batch_group_samples += batch_samples
-        window_samples += batch_samples
 
         if (i+1) % config.grad_accum_steps == 0 or i+1 == len(train_DL):
             for parameter in model.parameters():
@@ -183,14 +160,6 @@ def train_model(
             
             batch_group_samples = 0
 
-        # if (i+1) % 512 == 0:
-        #     if device == "cuda": torch.cuda.synchronize()
-        #     elapsed = time.perf_counter() - start
-            
-        #     print(f"{window_samples / elapsed:.0f} images/s\n")
-        #     window_samples = 0
-
-        #     start = time.perf_counter()
 
         # if i == 0:
             # gc.collect()
