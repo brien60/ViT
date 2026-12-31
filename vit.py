@@ -198,6 +198,9 @@ class ViTConfig:
         dropout: Ratio of neurons that will be zeroed
         input_shape: Tuple containing the height, width, and channels of the input images.
         output_size: Number of image classes.
+        n_loops: Number of times to run the looped blocks in each forward pass.
+        loop_start: Index of the first encoder block in the looped blocks.
+        loop_end: Index of the last encoder block in the looped blocks.
     """
     n_heads: int = 4
     embd_size: int = 128
@@ -206,6 +209,9 @@ class ViTConfig:
     num_encoders: int = 4
     input_shape: tuple = (32, 32, 3)
     output_size: int = 10
+    n_loops: int = 1
+    loop_start: int = 3
+    loop_end: int = 6
 
 
 class ViT(nn.Module):
@@ -283,11 +289,15 @@ class ViT(nn.Module):
         ) # (B, num_patches+1, embd_size)
         z = patch_embeddings + self.E_pos
         
-        for encoder in self.encoders:
-            z = encoder(z)
+        for i, encoder in enumerate(self.encoders):
+            if (i >= self.config.loop_start and i <= self.config.loop_end):
+                for _ in range(self.config.n_loops):
+                    z = encoder(z)
+            else:
+                z = encoder(z)
 
         z = self.cls_ln(z[:, 0])
         return self.classifier(z)
 
 
-# TODO: Docs might be outdated
+# TODO: Docs might be outdated  
