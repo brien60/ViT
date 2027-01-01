@@ -183,19 +183,44 @@ def train_model(
 
 
 
+def load_checkpoint_config(
+        checkpoint_path: str | Path,
+) -> dict | None:
+    """Returns the run configuration stored in a checkpoint, if any.
+
+    `save_checkpoint` stores the hyperparameters under the ``"config"`` key
+    when given a `run_config`. Checkpoints saved before that change have no
+    ``"config"`` key and this returns None, in which case callers fall back
+    to defaults / explicitly passed flags.
+    """
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+
+    config = checkpoint.get("config")
+    if config is not None and not isinstance(config, dict):
+        raise TypeError(
+            f"checkpoint {checkpoint_path} has a non-dict 'config' entry: {type(config)}"
+        )
+    return config
+
+
 def save_checkpoint(
         epoch: int,
         model: Module,
         optimizer: Optimizer,
         # scheduler: LRScheduler,
         global_step: int,
-        plot_metrics: dict[str, list]
-
+        plot_metrics: dict[str, list],
+        run_config: dict | None = None,
 ) -> None:
     """Saves the current state of the model, optimizer, scheduler, and plot metrics in a .pt file
 
     Args:
         Use base model to avoid weird torch.compile stuff
+
+        run_config: Hyperparameters needed to resume the run (e.g. lr,
+            epochs, batch sizes, architecture). Stored under ``"config"``
+            so `train_imagenet.py --resume` can restore flags the user
+            does not pass explicitly. Omitted when None.
     """
     checkpoint_path = Path(f"checkpoints/imagenet_vit_{epoch+1}.pt")
     checkpoint_path.parent.mkdir(exist_ok=True)
@@ -207,8 +232,10 @@ def save_checkpoint(
         # "scheduler": scheduler.state_dict(),
         "global_step": global_step,
         "plot_metrics": plot_metrics,
-        "wandb_run_id": wandb.run.id
+        "wandb_run_id": wandb.run.id,
     }
+    if run_config is not None:
+        checkpoint["config"] = run_config
 
     torch.save(checkpoint, checkpoint_path)
 

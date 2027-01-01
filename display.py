@@ -70,7 +70,7 @@ def plot_mixup_samples(
             "must all have the same batch size"
         )
 
-    plt.figure(figsize=(4, 1.6 * num_samples))
+    plt.figure(figsize=(8, 2.0 * num_samples))
 
     for row, idx_tensor in enumerate(torch.randperm(batch_size)[:num_samples].tolist()):
         idx = idx_tensor
@@ -143,6 +143,7 @@ def plot_augmented_images(
         clean_dataset,
         augmented_dataset,
         num_samples: int = 10,
+        class_names: list[str] | None = None,
         mean: Tensor = torch.tensor([0.4914, 0.4822, 0.4465]).view(3, 1, 1),
         std: Tensor = torch.tensor([0.2470, 0.2435, 0.2616]).view(3, 1, 1),
         figsize: tuple[float, float] | None = None,
@@ -151,7 +152,10 @@ def plot_augmented_images(
 
     Each row shows the clean (unaugmented) image on the left and the
     augmented image of the same sample on the right, drawn from the same
-    index in both datasets. Samples are drawn without replacement.
+    index in both datasets. Samples are drawn without replacement. When
+    `class_names` is given, each row's titles include the sample's class;
+    the first row's titles start with "Original" and "Augmented" to label
+    the two columns.
 
     The two datasets must yield the same samples at the same indices, with
     different transforms: `clean_dataset` yields normalized float tensors
@@ -164,11 +168,13 @@ def plot_augmented_images(
         augmented_dataset: Dataset yielding uint8 tensors of shape (C, H, W)
             for the same samples at the same indices
         num_samples: Number of sample pairs to display
+        class_names: Sequence of class names indexed by label; when given,
+            each row is labeled with the sample's class
         mean: Per-channel mean the clean images were normalized with
         std: Per-channel standard deviation the clean images were normalized with
-        figsize: Size of the resulting figure in inches. If None, the height
-            scales with `num_samples` (1.6 inches per row, 4 inches wide),
-            defaulting to (4, 16) at the default `num_samples=10`.
+        figsize: Size of the resulting figure in inches. If None, the width
+            is 8 inches and the height scales with `num_samples` (2 inches
+            per row), defaulting to (8, 20) at the default `num_samples=10`.
     """
     if num_samples < 1 or num_samples > len(clean_dataset):
         raise ValueError(
@@ -182,24 +188,28 @@ def plot_augmented_images(
         )
 
     if figsize is None:
-        figsize = (4.0, 1.6 * num_samples)
+        figsize = (6.0, 2.0 * num_samples)
 
     plt.figure(figsize=figsize)
 
     for row, idx in enumerate(torch.randperm(len(clean_dataset))[:num_samples].tolist()):
-        clean_img, _ = clean_dataset[idx]
+        clean_img, label = clean_dataset[idx]
         augmented_img, _ = augmented_dataset[idx]
 
         clean_img = clean_img * std + mean
         augmented_img = augmented_img.float() / 255.0
 
-        for j, (img, title) in enumerate(
-            [(clean_img, "Original"), (augmented_img, "Augmented")]
-        ):
+        for j, (img, column) in enumerate([(clean_img, "Original"), (augmented_img, "Augmented")]):
             plt.subplot(num_samples, 2, 2 * row + (j + 1))
             plt.imshow(img.permute(1, 2, 0).clamp(0, 1))
-            plt.title(title)
             plt.axis("off")
+            if class_names is not None:
+                title = class_names[label]
+                if row == 0:
+                    title = f"{column}:\n\n{title}"
+                plt.title(title)
+            elif row == 0:
+                plt.title(column)
 
     plt.show()
 

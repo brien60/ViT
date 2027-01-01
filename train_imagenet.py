@@ -43,6 +43,7 @@ from profiler import benchmark_dataloader_throughput, benchmark_gpu_throughput, 
 from train import (
     TrainingConfig,
     build_adamw,
+    load_checkpoint_config,
     resume_training_from_checkpoint,
     save_checkpoint,
     train_model,
@@ -52,6 +53,29 @@ from vit import ViT, ViTConfig
 warnings.filterwarnings("ignore", message="Corrupt EXIF data.*", category=UserWarning)
 warnings.filterwarnings("ignore", message="Metadata Warning*", category=UserWarning)
 warnings.filterwarnings("ignore", message="Truncated File Read*", category=UserWarning)
+
+# Defaults for the flags that can be restored from a checkpoint's stored
+# run config on --resume. parse_args leaves them as None so an omitted flag
+# is distinguishable from an explicitly passed one.
+DEFAULTS = {
+    "num_encoders": 10,
+    "embd_size": 192,
+    "n_heads": 3,
+    "patch_size": 16,
+    "n_loops": 1,
+    "loop_start": 3,
+    "loop_end": 6,
+    "lr": 3e-3,
+    "epochs": 100,
+    "warmup_epochs": 5,
+    "min_lr": 1e-5,
+    "effective_batch_size": 4096,
+    "micro_batch_size": 256,
+    "num_workers": 16,
+    "weight_decay": 1e-1,
+    "dropout": 0.1,
+    "train_eval_samples": 10000,
+}
 
 
 class ImageNetDataset(Dataset):
@@ -82,23 +106,26 @@ class ImageNetDataset(Dataset):
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Train ViT on ImageNet-1k")
 
-    # Model architecture
-    p.add_argument("--num-encoders", type=int, default=10)
-    p.add_argument("--embd-size", type=int, default=192)
-    p.add_argument("--n-heads", type=int, default=3)
-    p.add_argument("--patch-size", type=int, default=16)
+    # Model architecture (default=None: restored from checkpoint on --resume)
+    p.add_argument("--num-encoders", type=int, default=None)
+    p.add_argument("--embd-size", type=int, default=None)
+    p.add_argument("--n-heads", type=int, default=None)
+    p.add_argument("--patch-size", type=int, default=None)
+    p.add_argument("--n-loops", type=int, default=None)
+    p.add_argument("--loop-start", type=int, default=None)
+    p.add_argument("--loop-end", type=int, default=None)
 
-    # Training config
-    p.add_argument("--lr", type=float, default=3e-3)
-    p.add_argument("--epochs", type=int, default=100)
-    p.add_argument("--warmup-epochs", type=int, default=5)
-    p.add_argument("--min-lr", type=float, default=1e-5)
-    p.add_argument("--effective-batch-size", type=int, default=4096)
-    p.add_argument("--micro-batch-size", type=int, default=256)
-    p.add_argument("--num-workers", type=int, default=16)
-    p.add_argument("--weight-decay", type=float, default=1e-1)
-    p.add_argument("--dropout", type=float, default=0.1)
-    p.add_argument("--train-eval-samples", type=int, default=10000)
+    # Training config (default=None: restored from checkpoint on --resume)
+    p.add_argument("--lr", type=float, default=None)
+    p.add_argument("--epochs", type=int, default=None)
+    p.add_argument("--warmup-epochs", type=int, default=None)
+    p.add_argument("--min-lr", type=float, default=None)
+    p.add_argument("--effective-batch-size", type=int, default=None)
+    p.add_argument("--micro-batch-size", type=int, default=None)
+    p.add_argument("--num-workers", type=int, default=None)
+    p.add_argument("--weight-decay", type=float, default=None)
+    p.add_argument("--dropout", type=float, default=None)
+    p.add_argument("--train-eval-samples", type=int, default=None)
 
     p.add_argument("--resume", type=str, default=None,
                    help="Checkpoint path to resume from (opt-in)")
@@ -141,9 +168,60 @@ def main() -> None:
     args = parse_args()
     torch.manual_seed(42)
 
+    # On resume, fill any flag the user did not pass explicitly from the
+    # run config stored in the checkpoint; fall back to DEFAULTS for the
+    # rest (and for fresh runs). Explicitly passed flags always win.
+    if args.resume is not None:
+        stored_config = load_checkpoint_config(args.resume)
+        if stored_config is not None:
+            for key in DEFAULTS:
+                if getattr(args, key) is None and key in stored_config:
+                    setattr(args, key, stored_config[key])
+        else:
+            print(f"Warning: {args.resume} has no stored run config; "
+                  "using defaults for omitted flags")
+    for key, default in DEFAULTS.items():
+        if getattr(args, key) is None:
+            setattr(args, key, default)
+
     assert args.effective_batch_size % args.micro_batch_size == 0, \
         f"micro-batch size {args.micro_batch_size} must divide effective batch size {args.effective_batch_size}"
     grad_accum_steps = args.effective_batch_size // args.micro_batch_size
+    
+    mixup = v2.MixUp(alpha=1.0, num_classes=1000)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    torch.set_float32_matmul_precision("high")
+
+    config = ViTConfig(
+        n_heads=args.n_heads,
+        embd_size=args.embd_size,
+        patch_size=args.patch_size,
+        dropout=args.dropout,
+        num_encoders=args.num_encoders,
+        input_shape=(224, 224, 3),
+        output_size=1000,
+        n_loops=args.n_loops,
+        loop_start=args.loop_start,
+        loop_end=args.loop_end
+    )
+
+
+    base_model = ViT(config).to(device)
+    model: torch.nn.Module = torch.compile(base_model) if device == "cuda" else base_model
+
+    optimizer = build_adamw(model, lr=args.lr, weight_decay=args.weight_decay)
+    loss_fn = torch.nn.CrossEntropyLoss()
+
+    training_config = TrainingConfig(
+        optimizer=optimizer,
+        loss_fn=loss_fn,
+        device=device,
+        # Initialize later, and the gpu benchmark does not use the LR schedule.
+        lr_scheduler_config={},
+        mixup=mixup,
+        grad_accum_steps=grad_accum_steps,
+    )
 
     # GPU-only benchmark: no dataset is loaded, the model trains on dummy
     # data generated on the device. Build the model here (same config as
@@ -151,32 +229,6 @@ def main() -> None:
     if args.benchmark_gpu and (args.benchmark_dataloader or args.profile_dataloader):
         raise SystemExit("--benchmark-gpu is mutually exclusive with --benchmark-dataloader and --profile-dataloader")
     if args.benchmark_gpu:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        torch.set_float32_matmul_precision("high")
-
-        config = ViTConfig(
-            n_heads=args.n_heads,
-            embd_size=args.embd_size,
-            patch_size=args.patch_size,
-            dropout=args.dropout,
-            num_encoders=args.num_encoders,
-            input_shape=(224, 224, 3),
-            output_size=1000,
-        )
-        base_model = ViT(config).to(device)
-        model: torch.nn.Module = torch.compile(base_model) if device == "cuda" else base_model
-        optimizer = build_adamw(model, lr=args.lr, weight_decay=args.weight_decay)
-
-        training_config = TrainingConfig(
-            optimizer=optimizer,
-            loss_fn=torch.nn.CrossEntropyLoss(),
-            device=device,
-            # The benchmark does not use the LR schedule.
-            lr_scheduler_config={},
-            mixup=v2.MixUp(alpha=1.0, num_classes=1000),
-            grad_accum_steps=grad_accum_steps,
-        )
-
         throughput = benchmark_gpu_throughput(
             model, training_config,
             batch_size=args.micro_batch_size,
@@ -196,7 +248,6 @@ def main() -> None:
 
     train_ds = load_dataset("ILSVRC/imagenet-1k", split="train")
     val_ds = load_dataset("ILSVRC/imagenet-1k", split="validation")
-    # test_ds = load_dataset("ILSVRC/imagenet-1k", split="test")
 
     num_train_samples = len(train_ds)
     num_val_samples = len(val_ds)
@@ -223,7 +274,6 @@ def main() -> None:
         # in train_model (see README: +68.6% dataloader throughput). 
     ])
 
-    mixup = v2.MixUp(alpha=1.0, num_classes=1000)
 
     if args.benchmark_dataloader and args.profile_dataloader:
         raise SystemExit("--benchmark-dataloader and --profile-dataloader are mutually exclusive")
@@ -264,7 +314,6 @@ def main() -> None:
     clean_train_dataset = ImageNetDataset(train_ds, eval_transform)
     train_dataset = ImageNetDataset(train_ds, train_transform)
     val_dataset = ImageNetDataset(val_ds, eval_transform)
-    # test_dataset = ImageNetDataset(test_ds, eval_transform)
 
     train_dataloader = DataLoader(
         train_dataset,
@@ -289,28 +338,6 @@ def main() -> None:
         num_workers=args.num_workers // 2,
         pin_memory=True,
     )
-    # test_dataloader = DataLoader(
-    #     test_dataset,
-    #     batch_size=args.micro_batch_size,
-    #     shuffle=False,
-    #     num_workers=args.num_workers // 2,
-    #     pin_memory=True,
-    # )
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    torch.set_float32_matmul_precision("high")
-
-    config = ViTConfig(
-        n_heads=args.n_heads,
-        embd_size=args.embd_size,
-        patch_size=args.patch_size,
-        dropout=args.dropout,
-        num_encoders=args.num_encoders,
-        input_shape=(224, 224, 3),
-        output_size=1000,
-    )
-    base_model = ViT(config).to(device)
-    model: torch.nn.Module = torch.compile(base_model) if device == "cuda" else base_model
 
     steps_per_epoch = math.ceil(num_train_samples / args.effective_batch_size)
 
@@ -322,11 +349,9 @@ def main() -> None:
         "min_lr": args.min_lr,
         "max_lr": args.lr,
     }
+    training_config.lr_scheduler_config = lr_scheduler_config
 
     print(f"Total parameters: {sum(p.numel() for p in model.parameters())}")
-
-    optimizer = build_adamw(model, lr=args.lr, weight_decay=args.weight_decay)
-    loss_fn = torch.nn.CrossEntropyLoss()
 
     plot_metrics = {
         "train_losses": [], "val_losses": [],
@@ -341,6 +366,9 @@ def main() -> None:
     else:
         start_epoch, wandb_run_id = 0, None
 
+    # Stored in checkpoints so --resume can restore omitted flags.
+    run_config = {key: getattr(args, key) for key in DEFAULTS}
+
     wandb.init(
         project="imagenet-vit",
         name=args.name,
@@ -352,6 +380,9 @@ def main() -> None:
             "embd_size": config.embd_size,
             "patch_size": config.patch_size,
             "num_encoders": config.num_encoders,
+            "n_loops": args.n_loops,
+            "loop_start": args.loop_start,
+            "loop_end": args.loop_end,
 
             # Training config
             "epochs": args.epochs,
@@ -370,14 +401,6 @@ def main() -> None:
     wandb.define_metric("global_step", hidden=True)
     wandb.define_metric("lr", step_metric="global_step")
 
-    training_config = TrainingConfig(
-        optimizer=optimizer,
-        loss_fn=loss_fn,
-        device=device,
-        lr_scheduler_config=lr_scheduler_config,
-        mixup=mixup,
-        grad_accum_steps=grad_accum_steps,
-    )
 
     for epoch in range(start_epoch, args.epochs):
         pbar = tqdm(total=num_train_samples, desc=f"Epoch: {epoch + 1}")
@@ -416,7 +439,11 @@ def main() -> None:
                   f"val_loss: {plot_metrics['val_losses'][-1]:.4f} | "
                   f"val_acc: {plot_metrics['val_accs'][-1]:.2f}")
 
-            save_checkpoint(epoch, model, optimizer, lr_scheduler_config["global_step"], plot_metrics)
+            save_checkpoint(
+                epoch, model, 
+                optimizer, lr_scheduler_config["global_step"], 
+                plot_metrics, run_config
+            )
 
     wandb.finish()
 
