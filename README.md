@@ -84,3 +84,6 @@ Using a 2-layer-MLP for classification head was indistinguishable from a linear 
 
 - Fine-tuned 67.5% val acc checkpoint on cifar10: achieved 96.3% test accuracy
 
+- Looping encoders 4-7 two times (k=2) achieved 67.56% validation accuracy, a negligible increase to k=1
+- k=3 achieved 69.24% validation accuracy, a ~1.7pp increase
+
